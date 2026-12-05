@@ -1,0 +1,16 @@
+{
+  "name": "lumen-blades",
+  "version": "0.1.0",
+  "description": "Online co-op energy-blade brawler prototype (original IP). Node + WebSocket server, HTML5 canvas client.",
+  "main": "server.js",
+  "scripts": {
+    "start": "node server.js",
+    "bots": "node tools/bots.js"
+  },
+  "engines": { "node": ">=18" },
+  "license": "UNLICENSED",
+  "private": true,
+  "dependencies": {
+    "ws": "^8.18.0"
+  }
+}
