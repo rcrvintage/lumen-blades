@@ -239,13 +239,23 @@
     keys.add(e.code);
   });
   addEventListener('keyup', (e) => keys.delete(e.code));
-  addEventListener('blur', () => keys.clear());
+  // mouse: left click slashes, hold right button to block (ignores clicks on the top bar)
+  let mouseBlock = false;
+  const onBar = (e) => e.target && e.target.closest && e.target.closest('#bar');
+  addEventListener('mousedown', (e) => {
+    if (!connected || !inGame || onBar(e)) return;
+    if (e.button === 0) { inp.a++; e.preventDefault(); }
+    if (e.button === 2) { mouseBlock = true; e.preventDefault(); }
+  });
+  addEventListener('mouseup', (e) => { if (e.button === 2) mouseBlock = false; });
+  addEventListener('contextmenu', (e) => { if (inGame && !onBar(e)) e.preventDefault(); });
+  addEventListener('blur', () => { keys.clear(); mouseBlock = false; });
 
   const padPrev = {};
   let lastSent = '', lastSendT = 0;
   function pollInput(now) {
     const held = (k) => BIND[k].some((c) => keys.has(c));
-    let l = held('l'), r = held('r'), u = held('u'), d = held('d'), blk = held('blk');
+    let l = held('l'), r = held('r'), u = held('u'), d = held('d'), blk = held('blk') || mouseBlock;
     for (const gp of navigator.getGamepads ? navigator.getGamepads() : []) {
       if (!gp) continue;
       const ax = gp.axes[0] || 0, ay = gp.axes[1] || 0, b = (i) => gp.buttons[i] && gp.buttons[i].pressed;

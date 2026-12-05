@@ -31,8 +31,8 @@ To make the server reachable from the internet, run it on a cloud server or forw
 | --- | --- | --- |
 | Move (left/right and depth) | WASD or arrows | Left stick / D-pad |
 | Jump | Space | A |
-| Slash (tap 3x for a combo, in the air for a jump slash) | J or Z | X |
-| Block / deflect (hold, face the shot) | K, X or Shift | LB / RB / triggers |
+| Slash (tap 3x for a combo, in the air for a jump slash) | Left click, J or Z | X |
+| Block / deflect (hold, face the shot) | Hold right click, K, X or Shift | LB / RB / triggers |
 | Special (costs 50 energy) | L or C | Y or B |
 | Mute | M | |
 
