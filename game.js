@@ -39,15 +39,21 @@ const r2 = (v) => Math.round(v * 100) / 100;
 class Room {
   constructor(code) {
     this.code = code;
-    this.clients = new Map(); // id -> ws
-    this.players = new Map(); // id -> player
+    this.clients = new Map(); // id -> ws (everyone connected)
+    this.members = new Map(); // id -> { id, name, hero, ready } (everyone in the holding page or the match)
+    this.players = new Map(); // id -> player (only people currently in the match)
+    this.chatLog = [];
+    this.lastResults = null;
     this.loop = 0; // how many times the stage has been beaten (difficulty)
     this.resetStage();
+    this.state = 'lobby';
+    this.countdown = 0;
+    this.lobbyTick = 0;
     this.timer = setInterval(() => this.tick(), 1000 / TICK);
   }
 
   stop() { clearInterval(this.timer); }
-  get size() { return this.players.size; }
+  get size() { return this.members.size; }
 
   resetStage() {
     this.enemies = [];
@@ -64,31 +70,122 @@ class Room {
     this.stateT = 0;
   }
 
-  // ---------- players ----------
-  addPlayer(ws, name, hero) {
+  // ---------- holding page (lobby) ----------
+  addMember(ws, name, hero) {
     const id = nid();
+    const m = { id, name, hero: clamp(hero | 0, 0, HEROES.length - 1), ready: false };
+    this.members.set(id, m);
+    this.clients.set(id, ws);
+    this.send(ws, { t: 'welcome', id, code: this.code, max: MAX_PLAYERS, heroes: HEROES });
+    for (const c of this.chatLog) this.send(ws, c);
+    this.system(`${name} joined`);
+    this.sendRoster();
+    return id;
+  }
+
+  removeMember(id) {
+    const m = this.members.get(id);
+    this.members.delete(id);
+    this.players.delete(id);
+    this.clients.delete(id);
+    if (m) { this.system(`${m.name} left`); if (this.state !== 'lobby') this.ev({ k: 'banner', text: `${m.name} left` }); }
+    this.sendRoster();
+  }
+
+  setHero(id, hero) {
+    const m = this.members.get(id);
+    if (!m || this.players.has(id)) return;
+    m.hero = clamp(hero | 0, 0, HEROES.length - 1);
+    this.sendRoster();
+  }
+
+  setReady(id, ready) {
+    const m = this.members.get(id);
+    if (!m) return;
+    m.ready = !!ready;
+    this.sendRoster();
+  }
+
+  chat(id, text) {
+    const m = this.members.get(id);
+    text = String(text || '').replace(/[\u0000-\u001f]/g, '').trim().slice(0, 140);
+    if (!m || !text) return;
+    const now = Date.now();
+    if (m.lastChat && now - m.lastChat < 400) return;
+    m.lastChat = now;
+    this.pushChat({ t: 'chat', name: m.name, hero: m.hero, text });
+  }
+
+  system(text) { this.pushChat({ t: 'chat', sys: true, text }); }
+
+  pushChat(msg) {
+    this.chatLog.push(msg);
+    if (this.chatLog.length > 40) this.chatLog.shift();
+    for (const ws of this.clients.values()) this.send(ws, msg);
+  }
+
+  // join a match that is already running
+  jumpIn(id) {
+    const m = this.members.get(id);
+    if (!m || this.state === 'lobby' || this.players.has(id) || this.state === 'victory') return;
+    this.addPlayer(m);
+    this.ev({ k: 'banner', text: `${m.name} jumped in` });
+    this.sendRoster();
+  }
+
+  // go back to the holding page from a running match
+  leaveMatch(id) {
+    const m = this.members.get(id);
+    if (!m || !this.players.has(id)) return;
+    this.players.delete(id);
+    m.ready = false;
+    this.ev({ k: 'banner', text: `${m.name} went back to the holding page` });
+    this.sendRoster();
+  }
+
+  launch() {
+    this.resetStage();
+    this.players.clear();
+    for (const m of this.members.values()) { this.addPlayer(m); m.ready = false; }
+    this.lastResults = null;
+    this.system(`Match launched: Stage ${this.loop + 1}`);
+    this.ev({ k: 'banner', text: `Stage ${this.loop + 1}`, big: true });
+    this.sendRoster();
+  }
+
+  toLobby(results) {
+    if (results) this.lastResults = results;
+    this.resetStage();
+    this.state = 'lobby';
+    this.countdown = 0;
+    this.players.clear();
+    for (const m of this.members.values()) m.ready = false;
+    this.system(results ? `Victory! Back at the holding page. Next launch: Stage ${this.loop + 1}` : 'Everyone left the match. Back at the holding page.');
+    this.sendRoster();
+  }
+
+  sendLobby() {
+    const msg = {
+      t: 'lobby', st: this.state, cd: this.countdown > 0 ? Math.ceil(this.countdown) : 0,
+      sec: this.sec, nsec: STAGE.length, wave: this.wave, nw: STAGE[this.sec].waves.length, loop: this.loop,
+    };
+    for (const ws of this.clients.values()) this.send(ws, msg);
+  }
+
+  // ---------- players ----------
+  addPlayer(m) {
+    const { id, name, hero } = m;
+    const n = this.players.size;
     const p = {
-      id, name, hero: clamp(hero | 0, 0, HEROES.length - 1),
-      x: this.camX + 120 + rand(0, 120), y: rand(40, 120), z: 0, vz: 0, kx: 0, f: 1,
+      id, name, hero,
+      x: this.camX + 100 + 45 * n, y: 30 + (n * 37) % 110, z: 0, vz: 0, kx: 0, f: 1,
       hp: 100, en: 0, st: 'idle', t: 0,
       atk: 0, atkT: 0, atkDur: 0, combo: 0, buf: 0, hit: new Set(),
       inv: 2, downT: 0, rev: 0, kills: 0, score: 0, downs: 0,
       input: {}, lastA: 0, lastJ: 0, lastS: 0, spT: 0, spLanded: false,
     };
     this.players.set(id, p);
-    this.clients.set(id, ws);
-    this.send(ws, { t: 'welcome', id, code: this.code, max: MAX_PLAYERS, heroes: HEROES });
-    this.ev({ k: 'banner', text: `${name} joined` });
-    this.sendRoster();
-    return id;
-  }
-
-  removePlayer(id) {
-    const p = this.players.get(id);
-    this.players.delete(id);
-    this.clients.delete(id);
-    if (p) this.ev({ k: 'banner', text: `${p.name} left` });
-    this.sendRoster();
+    return p;
   }
 
   setInput(id, m) {
@@ -102,8 +199,8 @@ class Room {
 
   sendRoster() {
     const msg = {
-      t: 'roster', code: this.code, max: MAX_PLAYERS,
-      players: [...this.players.values()].map((p) => ({ id: p.id, name: p.name, hero: p.hero })),
+      t: 'roster', code: this.code, max: MAX_PLAYERS, st: this.state, loop: this.loop, results: this.lastResults,
+      players: [...this.members.values()].map((m) => ({ id: m.id, name: m.name, hero: m.hero, ready: m.ready, inGame: this.players.has(m.id) })),
     };
     for (const ws of this.clients.values()) this.send(ws, msg);
   }
@@ -133,7 +230,22 @@ class Room {
 
   // ---------- main loop ----------
   tick() {
-    if (this.players.size === 0) return;
+    if (this.members.size === 0) return;
+
+    if (this.state === 'lobby') {
+      const all = [...this.members.values()];
+      if (all.length && all.every((m) => m.ready)) {
+        if (this.countdown <= 0) this.countdown = 3.999;
+        this.countdown -= DT;
+        if (this.countdown <= 0) { this.countdown = 0; this.launch(); }
+      } else {
+        this.countdown = 0;
+      }
+      if (this.lobbyTick++ % 6 === 0) this.sendLobby();
+      return;
+    }
+    if (this.players.size === 0) { this.toLobby(null); return; }
+    if (this.lobbyTick++ % 15 === 0) this.sendLobby();
 
     if (this.state === 'gameover') {
       this.stateT -= DT;
@@ -143,11 +255,12 @@ class Room {
       this.updatePlayers();
       this.updateBolts();
       if (this.stateT <= 0) {
+        const results = [...this.players.values()]
+          .map((p) => ({ name: p.name, hero: p.hero, kills: p.kills, score: p.score, downs: p.downs }))
+          .sort((a, b) => b.score - a.score);
         this.loop++;
-        this.resetStage();
-        let i = 0;
-        for (const p of this.players.values()) { p.x = 100 + 50 * i++; p.y = rand(40, 120); p.en = 0; this.revive(p, 100); }
-        this.ev({ k: 'banner', text: `Stage ${this.loop + 1} — enemies are tougher!`, big: true });
+        this.toLobby({ stage: this.loop, players: results });
+        return;
       }
     } else {
       this.updatePlayers();
@@ -706,7 +819,10 @@ class Room {
       ev: this.events,
     };
     const msg = JSON.stringify(snap);
-    for (const ws of this.clients.values()) if (ws.readyState === 1) ws.send(msg);
+    for (const id of this.players.keys()) {
+      const ws = this.clients.get(id);
+      if (ws && ws.readyState === 1) ws.send(msg);
+    }
     this.events = [];
   }
 }

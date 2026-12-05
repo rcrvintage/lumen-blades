@@ -15,10 +15,15 @@ The server prints the addresses to open, for example `http://localhost:3000`.
 
 ## Playing with friends
 
-1. Open the server's address in a browser, type a name, pick a hero, and press **Join room**.
-2. Click **Copy invite link** at the top and send it to friends. Anyone with the same room code lands in your match, even mid-fight.
-3. Friends on the same Wi-Fi use the "On your network" address the server prints.
-4. Friends over the internet need your server to be reachable: forward TCP port 3000 on your router to the machine running the server (and allow it through the firewall), then share `http://<your-public-ip>:3000`. A VPS, or a tunnel such as Tailscale or Cloudflare Tunnel, works too.
+1. Everyone opens the same address (for example `http://<server-ip>:3000`), types a name and presses **Enter**.
+2. You all land on the **holding page**: see who's online, pick or swap heroes, and chat.
+3. Everyone presses **Ready**. When the whole squad is ready, a 3-second countdown starts and the match launches for everybody at once. Un-ready to stop the countdown.
+4. Showed up late? The holding page says a match is running and offers **Jump into the match**.
+5. **Back to holding page** (top bar) takes you out of a match. After a victory everyone returns to the holding page with the scoreboard, and the next launch is a harder stage.
+
+Everyone shares one room by default. To run a separate private game, add `?room=ANYCODE` to the address and share that link.
+
+To make the server reachable from the internet, run it on a cloud server or forward TCP port 3000 on your router to the machine running it.
 
 ## Controls
 
@@ -57,11 +62,11 @@ Windows example: `set MAX_PLAYERS=8 && npm start`
 
 ## Testing with bots
 
-With the server running: `npm run bots -- 4 MYROOM` adds 4 bots to room `MYROOM`. Join the same room in your browser to play alongside them.
+With the server running: `npm run bots -- 4` adds 4 bots to the shared room. They ready up on their own, so the match launches when you press Ready.
 
 ## Files
 
 - `server.js`: web server and WebSocket rooms
-- `game.js`: the game itself (runs on the server, 30 ticks per second)
+- `game.js`: holding page logic and the game itself (runs on the server, 30 ticks per second)
 - `public/index.html`, `public/client.js`: the browser client (drawing, sound, input)
 - `tools/bots.js`: test bots

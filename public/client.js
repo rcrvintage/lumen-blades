@@ -23,25 +23,33 @@
 
   // ---------- lobby ----------
   const params = new URLSearchParams(location.search);
-  const randCode = () => Array.from({ length: 4 }, () => 'ABCDEFGHJKLMNPQRSTUVWXYZ'[Math.floor(Math.random() * 24)]).join('');
   $('name').value = localStorage.getItem('lb_name') || '';
-  $('room').value = (params.get('room') || localStorage.getItem('lb_room') || randCode()).toUpperCase();
+  // Everyone shares one room by default. ?room=CODE still makes a separate private room.
+  const roomParam = (params.get('room') || '').toUpperCase().replace(/[^A-Z0-9]/g, '').slice(0, 8);
   let chosenHero = parseInt(localStorage.getItem('lb_hero') || '0', 10) || 0;
 
-  const heroBox = $('heroes');
-  HEROES.forEach((h, i) => {
-    const d = document.createElement('div');
-    d.className = 'hero' + (i === chosenHero ? ' sel' : '');
-    d.style.setProperty('--c', h.color);
-    const pc = document.createElement('canvas'); pc.width = 120; pc.height = 110;
-    d.appendChild(pc);
-    d.insertAdjacentHTML('beforeend', `<b>${h.name}</b><small>${h.special}</small>`);
-    d.onclick = () => { chosenHero = i; [...heroBox.children].forEach((c, j) => c.classList.toggle('sel', j === i)); };
-    heroBox.appendChild(d);
-    const pctx = pc.getContext('2d');
-    pctx.translate(60, 100);
-    drawHeroBody(pctx, i, { s: 'idle', f: 1, a: 0, at: 0, t: 0 }, 0, false);
-  });
+  function buildHeroPicker(box, onPick) {
+    box.innerHTML = '';
+    HEROES.forEach((h, i) => {
+      const d = document.createElement('div');
+      d.className = 'hero' + (i === chosenHero ? ' sel' : '');
+      d.style.setProperty('--c', h.color);
+      const pc = document.createElement('canvas'); pc.width = 120; pc.height = 110;
+      d.appendChild(pc);
+      d.insertAdjacentHTML('beforeend', `<b>${h.name}</b><small>${h.special}</small>`);
+      d.title = h.special;
+      d.onclick = () => { chosenHero = i; localStorage.setItem('lb_hero', i); syncHeroPickers(); onPick && onPick(i); };
+      box.appendChild(d);
+      const pctx = pc.getContext('2d');
+      pctx.translate(60, 100);
+      drawHeroBody(pctx, i, { s: 'idle', f: 1, a: 0, at: 0, t: 0 }, 0, false);
+    });
+  }
+  function syncHeroPickers() {
+    for (const box of [$('heroes'), $('holdHeroes')]) [...box.children].forEach((c, j) => c.classList.toggle('sel', j === chosenHero));
+  }
+  buildHeroPicker($('heroes'));
+  buildHeroPicker($('holdHeroes'), (i) => send({ t: 'hero', hero: i }));
 
   // ---------- sound (synthesized, no assets) ----------
   let actx = null, muted = localStorage.getItem('lb_mute') === '1', soundsThisFrame = 0;
@@ -86,20 +94,23 @@
   const snaps = [];
   let ping = 0;
 
+  let lobbyInfo = { st: 'lobby', cd: 0 }, rosterMsg = null, inGame = false;
+  const send = (o) => ws && ws.readyState === 1 && ws.send(JSON.stringify(o));
+
   $('join').onclick = join;
-  ['name', 'room'].forEach((id) => $(id).addEventListener('keydown', (e) => { if (e.key === 'Enter') join(); }));
+  $('name').addEventListener('keydown', (e) => { if (e.key === 'Enter') join(); });
 
   function join() {
     initAudio();
     const name = $('name').value.trim() || 'Player';
-    const room = ($('room').value.trim() || randCode()).toUpperCase();
-    localStorage.setItem('lb_name', name); localStorage.setItem('lb_room', room); localStorage.setItem('lb_hero', chosenHero);
+    const room = roomParam || 'MAIN';
+    localStorage.setItem('lb_name', name); localStorage.setItem('lb_hero', chosenHero);
     $('join').disabled = true; $('err').textContent = '';
     ws = new WebSocket(`${location.protocol === 'https:' ? 'wss' : 'ws'}://${location.host}/ws`);
     ws.onopen = () => ws.send(JSON.stringify({ t: 'join', name, room, hero: chosenHero }));
     ws.onmessage = (ev) => onMsg(JSON.parse(ev.data));
     ws.onclose = () => {
-      if (connected) { disconnected = true; }
+      if (connected) { disconnected = true; $('status').innerHTML = '<b style="color:#ff7070">Disconnected from the server. Refresh the page to rejoin.</b>'; }
       else { $('join').disabled = false; if (!$('err').textContent) $('err').textContent = 'Could not connect to the server.'; }
       connected = false;
     };
@@ -108,17 +119,25 @@
   function onMsg(m) {
     if (m.t === 'welcome') {
       myId = m.id; roomCode = m.code; maxPlayers = m.max; connected = true;
-      $('lobby').style.display = 'none'; $('bar').style.display = 'flex';
-      history.replaceState(null, '', `?room=${roomCode}`);
+      $('joinCard').style.display = 'none'; $('hold').style.display = 'block';
+      $('chatLog').innerHTML = '';
       setInterval(() => ws.readyState === 1 && ws.send(JSON.stringify({ t: 'ping', c: performance.now() })), 2000);
     } else if (m.t === 'error') {
       $('err').textContent = m.msg; $('join').disabled = false;
     } else if (m.t === 'roster') {
       roster = new Map(m.players.map((p) => [p.id, p]));
-      $('barText').textContent = `Room ${m.code} · ${m.players.length}/${m.max} players${ping ? ` · ${Math.round(ping)} ms` : ''}`;
+      rosterMsg = m;
+      lobbyInfo.st = m.st;
+      updateBar();
+      renderHold();
     } else if (m.t === 'pong') {
       ping = performance.now() - m.c;
-      $('barText').textContent = `Room ${roomCode} · ${roster.size}/${maxPlayers} players · ${Math.round(ping)} ms`;
+      updateBar();
+    } else if (m.t === 'lobby') {
+      lobbyInfo = m;
+      renderStatus();
+    } else if (m.t === 'chat') {
+      addChat(m);
     } else if (m.t === 's') {
       m.time = performance.now();
       snaps.push(m);
@@ -126,8 +145,79 @@
       for (const e of m.ev) onEvent(e, m);
     }
   }
+  function updateBar() {
+    const inMatch = [...roster.values()].filter((p) => p.inGame).length;
+    $('barText').textContent = `${roomCode === 'MAIN' ? '' : `Room ${roomCode} · `}${inMatch} in match · ${roster.size}/${maxPlayers} online${ping ? ` · ${Math.round(ping)} ms` : ''}`;
+  }
+
+  // ---------- holding page ----------
+  function esc(t) { const d = document.createElement('div'); d.textContent = t; return d.innerHTML; }
+  function renderHold() {
+    const me = roster.get(myId);
+    if (!me) return;
+    inGame = !!me.inGame;
+    $('lobby').style.display = inGame ? 'none' : 'flex';
+    $('bar').style.display = 'flex';
+    $('leave').style.display = inGame ? '' : 'none';
+    if (inGame) { keys.clear(); return; }
+    if (me.hero !== chosenHero) { chosenHero = me.hero; syncHeroPickers(); }
+    $('plist').innerHTML = [...roster.values()].map((p) => {
+      const h = HEROES[p.hero];
+      const pill = p.inGame ? '<span class="pill game">IN MATCH</span>' : p.ready ? '<span class="pill ready">READY</span>' : '<span class="pill">NOT READY</span>';
+      return `<li><span class="dot" style="background:${h.color};color:${h.color}"></span><span class="nm">${esc(p.name)}${p.id === myId ? ' (you)' : ''}<small>${h.name}</small></span>${pill}</li>`;
+    }).join('');
+    $('readyBtn').classList.toggle('on', !!me.ready);
+    $('readyBtn').textContent = me.ready ? 'READY ✓ (click to cancel)' : 'READY';
+    const r = rosterMsg && rosterMsg.results;
+    $('results').style.display = r ? 'block' : 'none';
+    if (r) {
+      $('results').innerHTML = `<label>Last match: victory! Stage ${r.stage} cleared</label><table><tr><th>Player</th><th>KOs</th><th>Downs</th><th>Score</th></tr>` +
+        r.players.map((p, i) => `<tr><td style="color:${HEROES[p.hero].color}">${i === 0 ? '★ ' : ''}${esc(p.name)}</td><td>${p.kills}</td><td>${p.downs}</td><td>${p.score}</td></tr>`).join('') + '</table>';
+    }
+    renderStatus();
+  }
+  function renderStatus() {
+    if (!connected || inGame) return;
+    const all = [...roster.values()];
+    const playing = lobbyInfo.st && lobbyInfo.st !== 'lobby';
+    $('readyBtn').style.display = playing ? 'none' : 'block';
+    $('jumpBtn').style.display = playing && lobbyInfo.st !== 'victory' ? 'block' : 'none';
+    $('hint').style.display = playing ? 'none' : 'block';
+    let html;
+    if (playing) {
+      const n = all.filter((p) => p.inGame).length;
+      html = `<b>Match in progress</b> · ${n} playing · Stage ${lobbyInfo.loop + 1}, section ${lobbyInfo.sec + 1}/${lobbyInfo.nsec}${lobbyInfo.wave >= 0 && lobbyInfo.wave < lobbyInfo.nw ? `, wave ${lobbyInfo.wave + 1}/${lobbyInfo.nw}` : ''}. Jump in whenever you like.`;
+    } else if (lobbyInfo.cd > 0) {
+      html = `<span class="cd">Launching in ${lobbyInfo.cd}…</span>`;
+    } else {
+      const ready = all.filter((p) => p.ready).length;
+      html = `<b>${ready}/${all.length} ready</b> · Next match: Stage ${(rosterMsg ? rosterMsg.loop : 0) + 1}. Pick a hero and press Ready.`;
+    }
+    $('status').innerHTML = html;
+  }
+  function addChat(m) {
+    const log = $('chatLog');
+    const atBottom = log.scrollTop + log.clientHeight >= log.scrollHeight - 20;
+    const d = document.createElement('div');
+    if (m.sys) { d.className = 'sys'; d.textContent = m.text; }
+    else {
+      const n = document.createElement('b'); n.style.color = HEROES[m.hero].color; n.textContent = m.name + ': ';
+      d.appendChild(n); d.appendChild(document.createTextNode(m.text));
+    }
+    log.appendChild(d);
+    while (log.children.length > 60) log.removeChild(log.firstChild);
+    if (atBottom) log.scrollTop = log.scrollHeight;
+    if (!m.sys && inGame) banners.push({ text: `${m.name}: ${m.text}`, big: false, life: 3, ml: 3 });
+  }
+  $('readyBtn').onclick = () => { const me = roster.get(myId); send({ t: 'ready', ready: !(me && me.ready) }); };
+  $('jumpBtn').onclick = () => send({ t: 'jumpin' });
+  $('leave').onclick = () => send({ t: 'leave' });
+  $('chatIn').addEventListener('keydown', (e) => {
+    if (e.key === 'Enter' && $('chatIn').value.trim()) { send({ t: 'chat', text: $('chatIn').value }); $('chatIn').value = ''; }
+  });
+
   $('copy').onclick = () => {
-    const link = `${location.origin}/?room=${roomCode}`;
+    const link = roomCode === 'MAIN' ? `${location.origin}/` : `${location.origin}/?room=${roomCode}`;
     (navigator.clipboard ? navigator.clipboard.writeText(link) : Promise.reject()).then(
       () => { $('copy').textContent = 'Copied!'; setTimeout(() => ($('copy').textContent = 'Copy invite link'), 1500); },
       () => prompt('Invite link:', link));
@@ -142,7 +232,7 @@
   };
   const pressOf = (code) => ['a', 'j', 's'].find((k) => BIND[k].includes(code));
   addEventListener('keydown', (e) => {
-    if (!connected) return;
+    if (!connected || !inGame) return;
     if (e.code === 'KeyM') setMute(!muted);
     if (Object.values(BIND).some((b) => b.includes(e.code))) e.preventDefault();
     if (!e.repeat) { const p = pressOf(e.code); if (p) inp[p]++; }
@@ -555,8 +645,9 @@
   function frame(now) {
     const dt = Math.min(0.05, (now - last) / 1000); last = now;
     soundsThisFrame = 0;
-    if (connected) pollInput(now);
-    const s = sample(now);
+    if (connected && inGame) pollInput(now);
+    if (!inGame && snaps.length) snaps.length = 0;
+    const s = inGame ? sample(now) : null;
     shake = Math.max(0, shake - dt * 2);
     const cam = s ? s.cam : 0;
     ctx.save();

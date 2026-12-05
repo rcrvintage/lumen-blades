@@ -44,7 +44,7 @@ wss.on('connection', (ws) => {
     try { m = JSON.parse(data); } catch { return; }
     if (!m || typeof m !== 'object') return;
     if (m.t === 'join' && !room) {
-      const code = String(m.room || '').toUpperCase().replace(/[^A-Z0-9]/g, '').slice(0, 8) || 'LOBBY';
+      const code = String(m.room || '').toUpperCase().replace(/[^A-Z0-9]/g, '').slice(0, 8) || 'MAIN';
       const name = String(m.name || '').replace(/[<>]/g, '').trim().slice(0, 14) || 'Player';
       let r = rooms.get(code);
       if (r && r.size >= MAX_PLAYERS) {
@@ -52,10 +52,20 @@ wss.on('connection', (ws) => {
       }
       if (!r) { r = new Room(code); rooms.set(code, r); console.log(`[room ${code}] created`); }
       room = r;
-      pid = room.addPlayer(ws, name, m.hero);
+      pid = room.addMember(ws, name, m.hero);
       console.log(`[room ${code}] ${name} joined (${room.size}/${MAX_PLAYERS})`);
     } else if (m.t === 'in' && room) {
       room.setInput(pid, m);
+    } else if (m.t === 'hero' && room) {
+      room.setHero(pid, m.hero);
+    } else if (m.t === 'ready' && room) {
+      room.setReady(pid, m.ready);
+    } else if (m.t === 'chat' && room) {
+      room.chat(pid, m.text);
+    } else if (m.t === 'jumpin' && room) {
+      room.jumpIn(pid);
+    } else if (m.t === 'leave' && room) {
+      room.leaveMatch(pid);
     } else if (m.t === 'ping') {
       ws.send(JSON.stringify({ t: 'pong', c: m.c }));
     }
@@ -63,7 +73,7 @@ wss.on('connection', (ws) => {
 
   ws.on('close', () => {
     if (!room) return;
-    room.removePlayer(pid);
+    room.removeMember(pid);
     console.log(`[room ${room.code}] player left (${room.size}/${MAX_PLAYERS})`);
     if (room.size === 0) { room.stop(); rooms.delete(room.code); console.log(`[room ${room.code}] closed`); }
   });

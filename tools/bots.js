@@ -3,7 +3,7 @@
 // Each bot walks to the nearest enemy, slashes, blocks incoming bolts and uses its special.
 const WebSocket = require('ws');
 const N = parseInt(process.argv[2] || '4', 10);
-const ROOM = process.argv[3] || 'BOTS';
+const ROOM = process.argv[3] || 'MAIN';
 const URL = process.argv[4] || 'ws://localhost:3000/ws';
 const SECS = parseInt(process.argv[5] || '0', 10);
 
@@ -15,6 +15,9 @@ for (let k = 0; k < N; k++) {
   ws.on('message', (raw) => {
     const m = JSON.parse(raw);
     if (m.t === 'welcome') id = m.id;
+    // holding page: bots ready up right away, and jump into a match that's already running
+    if (m.t === 'roster') { const me = m.players.find((p) => p.id === id); if (me && !me.inGame && !me.ready && m.st === 'lobby') ws.send(JSON.stringify({ t: 'ready', ready: true })); }
+    if (m.t === 'lobby' && m.st !== 'lobby' && m.st !== 'victory') ws.send(JSON.stringify({ t: 'jumpin' }));
     if (m.t === 'error') { console.log('error', m.msg); process.exit(1); }
     if (m.t !== 's') return;
     tick++;
