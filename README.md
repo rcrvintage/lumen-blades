@@ -1,6 +1,6 @@
 # Power Battles
 
-An online co-op side-scrolling brawler for 1 to 6 players (up to 8 if you change one setting). Everyone joins the same room from a browser, picks an energy-blade hero, and fights waves of robots across four sections to a boss. The four arenas follow a Naboo-inspired route through Theed, with animated 3D fighters, a perspective camera and sunlit limestone terraces. Browsers without WebGL use the sprite view.
+An online co-op 3D action brawler for 1 to 6 players (up to 8 if you change one setting). Everyone joins the same room from a browser, picks an energy-blade hero, and fights waves of robots across four sections to a boss. The four arenas follow a Naboo-inspired route through Theed, with animated 3D fighters, a perspective camera and sunlit limestone terraces. Browsers without WebGL use the sprite view.
 
 ## Start the server (one command)
 
@@ -27,14 +27,21 @@ To make the server reachable from the internet, run it on a cloud server or forw
 
 ## Controls
 
-| Action | Keyboard | Gamepad |
+Click the game once to lock the mouse to it (Esc frees it). Each player has their own camera that follows their hero.
+
+| Action | Keyboard / mouse | Gamepad |
 | --- | --- | --- |
-| Move (left/right and depth) | WASD or arrows | Left stick / D-pad |
+| Look around | Move the mouse (or Q / E) | Right stick |
+| Move (relative to where you look) | WASD or arrows | Left stick / D-pad |
 | Jump | Space | A |
 | Slash (tap 3x for a combo, in the air for a jump slash) | Left click, J or Z | X |
 | Block / deflect (hold, face the shot) | Hold right click, K, X or Shift | LB / RB / triggers |
 | Special (costs 50 energy) | L or C | Y or B |
 | Mute | M | |
+
+## The map
+
+The whole squad starts at the fountain plaza and can roam freely. Four areas are marked with rings on the ground and on the minimap (top right): River Gate (west), Royal Garden Walk (east), Palace Causeway (north-west) and Fountain Court (north-east). Walking into an area sets off its enemy waves. Clear all four and the palace gate in the north opens to the boss. If everyone wanders away from a half-finished area for a few seconds, it resets.
 
 ## Rules of the fight
 
@@ -68,5 +75,7 @@ With the server running: `npm run bots -- 4` adds 4 bots to the shared room. The
 
 - `server.js`: web server and WebSocket rooms
 - `game.js`: holding page logic and the game itself (runs on the server, 30 ticks per second)
+- `map.js`: the open map layout (walls, columns, areas) and collision
+- `public/arena.js`: the 3D view (three.js)
 - `public/index.html`, `public/client.js`: the browser client (drawing, sound, input)
 - `tools/bots.js`: test bots

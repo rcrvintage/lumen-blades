@@ -118,7 +118,7 @@
   const snaps = [];
   let ping = 0;
 
-  let lobbyInfo = { st: 'lobby', cd: 0 }, rosterMsg = null, inGame = false;
+  let lobbyInfo = { st: 'lobby', cd: 0 }, rosterMsg = null, inGame = false, gameMap = null;
   const send = (o) => ws && ws.readyState === 1 && ws.send(JSON.stringify(o));
 
   $('join').onclick = join;
@@ -142,7 +142,7 @@
 
   function onMsg(m) {
     if (m.t === 'welcome') {
-      myId = m.id; roomCode = m.code; maxPlayers = m.max; connected = true;
+      myId = m.id; roomCode = m.code; maxPlayers = m.max; connected = true; gameMap = m.map;
       $('joinCard').style.display = 'none'; $('hold').style.display = 'block';
       $('chatLog').innerHTML = '';
       setInterval(() => ws.readyState === 1 && ws.send(JSON.stringify({ t: 'ping', c: performance.now() })), 2000);
@@ -214,7 +214,7 @@
     let html;
     if (playing) {
       const n = all.filter((p) => p.inGame).length;
-      html = `<b>Match in progress</b> · ${n} playing · Stage ${lobbyInfo.loop + 1}, section ${lobbyInfo.sec + 1}/${lobbyInfo.nsec}${lobbyInfo.wave >= 0 && lobbyInfo.wave < lobbyInfo.nw ? `, wave ${lobbyInfo.wave + 1}/${lobbyInfo.nw}` : ''}. Jump in whenever you like.`;
+      html = `<b>Match in progress</b> · ${n} playing · Stage ${lobbyInfo.loop + 1}, ${lobbyInfo.boss ? 'fighting the boss' : `${lobbyInfo.cleared || 0}/${lobbyInfo.nz || 4} areas cleared`}. Jump in whenever you like.`;
     } else if (lobbyInfo.cd > 0) {
       html = `<span class="cd">Launching in ${lobbyInfo.cd}…</span>`;
     } else {
@@ -252,15 +252,22 @@
   };
 
   // ---------- input ----------
+  // Movement is relative to the camera: W runs where the camera looks. The mouse turns the camera once it's locked to the game.
   const keys = new Set();
-  const inp = { l: 0, r: 0, u: 0, d: 0, blk: 0, a: 0, j: 0, s: 0 };
+  const inp = { mx: 0, my: 0, yaw: 0, blk: 0, a: 0, j: 0, s: 0 };
+  const view = { yaw: -Math.PI / 2, pitch: 0.32 };
+  const SENS = 0.0024;
   const BIND = {
     l: ['ArrowLeft', 'KeyA'], r: ['ArrowRight', 'KeyD'], u: ['ArrowUp', 'KeyW'], d: ['ArrowDown', 'KeyS'],
     blk: ['KeyK', 'KeyX', 'ShiftLeft', 'ShiftRight'], a: ['KeyJ', 'KeyZ'], j: ['Space'], s: ['KeyL', 'KeyC'],
+    tl: ['KeyQ'], tr: ['KeyE'],
   };
   const pressOf = (code) => ['a', 'j', 's'].find((k) => BIND[k].includes(code));
+  const locked = () => document.pointerLockElement === cv;
+  function lockMouse() { try { const r = cv.requestPointerLock({ unadjustedMovement: true }); if (r && r.catch) r.catch(() => cv.requestPointerLock()); } catch { try { cv.requestPointerLock(); } catch {} } }
   addEventListener('keydown', (e) => {
     if (!connected || !inGame) return;
+    if (document.activeElement && document.activeElement.tagName === 'INPUT') return;
     if (!e.repeat && e.code === 'KeyM') setMute(!muted);
     if (Object.values(BIND).some((b) => b.includes(e.code))) e.preventDefault();
     if (!e.repeat) { const p = pressOf(e.code); if (p) inp[p]++; }
@@ -268,38 +275,53 @@
     pollInput(performance.now());
   });
   addEventListener('keyup', (e) => { if (keys.delete(e.code) && inGame) pollInput(performance.now()); });
-  // mouse: left click slashes, hold right button to block (ignores clicks on the top bar)
+  // mouse: first click locks the mouse to the game; then left click slashes and holding right click blocks
   let mouseBlock = false;
   const onBar = (e) => e.target && e.target.closest && e.target.closest('#bar');
   addEventListener('mousedown', (e) => {
     if (!connected || !inGame || onBar(e)) return;
+    if (!locked()) { if (e.button === 0) { lockMouse(); e.preventDefault(); return; } }
     if (e.button === 0) { inp.a++; e.preventDefault(); }
     if (e.button === 2) { mouseBlock = true; e.preventDefault(); }
     pollInput(performance.now());
   });
   addEventListener('mouseup', (e) => { if (e.button === 2 && mouseBlock) { mouseBlock = false; pollInput(performance.now()); } });
+  addEventListener('mousemove', (e) => {
+    if (!inGame || !locked()) return;
+    view.yaw += e.movementX * SENS;
+    view.pitch = Math.max(-0.15, Math.min(1.15, view.pitch + e.movementY * SENS));
+  });
   addEventListener('contextmenu', (e) => { if (inGame && !onBar(e)) e.preventDefault(); });
   function resetControls(newMatch = false) {
     keys.clear(); mouseBlock = false;
-    Object.assign(inp,{l:0,r:0,u:0,d:0,blk:0});
-    if (newMatch) Object.assign(inp,{a:0,j:0,s:0});
+    Object.assign(inp, { mx: 0, my: 0, blk: 0 });
+    if (newMatch) Object.assign(inp, { a: 0, j: 0, s: 0 });
     lastSent = '';
-    if (inGame) send({t:'in', ...inp});
+    if (inGame) send({ t: 'in', ...inp });
+    if (!inGame && locked()) document.exitPointerLock();
   }
   addEventListener('blur', () => resetControls());
   document.addEventListener('visibilitychange', () => { if (document.hidden) resetControls(); });
 
   const padPrev = {};
-  let lastSent = '', lastSendT = 0;
+  let lastSent = '', lastSendT = 0, lastPoll = 0;
   function pollInput(now) {
+    const dt = Math.min(0.05, Math.max(0, (now - lastPoll) / 1000)); lastPoll = now;
     const held = (k) => BIND[k].some((c) => keys.has(c));
-    let l = held('l'), r = held('r'), u = held('u'), d = held('d'), blk = held('blk') || mouseBlock;
+    let fwd = (held('u') ? 1 : 0) - (held('d') ? 1 : 0), side = (held('r') ? 1 : 0) - (held('l') ? 1 : 0);
+    let blk = held('blk') || mouseBlock;
+    if (held('tl')) view.yaw -= 2.6 * dt;
+    if (held('tr')) view.yaw += 2.6 * dt;
     let pads = [];
     try { if (document.hasFocus()) pads = navigator.getGamepads?.() || []; } catch {}
     for (const gp of pads) {
       if (!gp || gp.mapping !== 'standard') continue;
-      const ax = gp.axes[0] || 0, ay = gp.axes[1] || 0, b = (i) => gp.buttons[i] && gp.buttons[i].pressed;
-      l = l || ax < -0.35 || b(14); r = r || ax > 0.35 || b(15); u = u || ay < -0.35 || b(12); d = d || ay > 0.35 || b(13);
+      const dz = (v) => (Math.abs(v) < 0.2 ? 0 : v);
+      const b = (i) => gp.buttons[i] && gp.buttons[i].pressed;
+      side += dz(gp.axes[0] || 0) + (b(15) ? 1 : 0) - (b(14) ? 1 : 0);
+      fwd += -dz(gp.axes[1] || 0) + (b(12) ? 1 : 0) - (b(13) ? 1 : 0);
+      view.yaw += dz(gp.axes[2] || 0) * 3 * dt;
+      view.pitch = Math.max(-0.15, Math.min(1.15, view.pitch + dz(gp.axes[3] || 0) * 2 * dt));
       blk = blk || b(4) || b(5) || b(6) || b(7);
       for (const [btn, k] of [[0, 'j'], [2, 'a'], [3, 's'], [1, 's']]) {
         const id = gp.index + ':' + btn;
@@ -307,9 +329,16 @@
         padPrev[id] = b(btn);
       }
     }
-    Object.assign(inp, { l: +l, r: +r, u: +u, d: +d, blk: +blk });
+    const len = Math.hypot(fwd, side);
+    if (len > 1) { fwd /= len; side /= len; }
+    const cy = Math.cos(view.yaw), sy2 = Math.sin(view.yaw);
+    // forward = (cos yaw, sin yaw); screen-right = (-sin yaw, cos yaw)
+    inp.mx = Math.round((cy * fwd - sy2 * side) * 100) / 100;
+    inp.my = Math.round((sy2 * fwd + cy * side) * 100) / 100;
+    inp.yaw = Math.round(view.yaw * 100) / 100;
+    inp.blk = +blk;
     const s = JSON.stringify(inp);
-    if (ws && ws.readyState === 1 && (s !== lastSent || now - lastSendT > 250)) {
+    if (ws && ws.readyState === 1 && ((s !== lastSent && now - lastSendT > 30) || now - lastSendT > 250)) {
       ws.send(JSON.stringify({ t: 'in', ...inp }));
       lastSent = s; lastSendT = now;
     }
@@ -321,13 +350,13 @@
   function sparks(x, y, z, color, n = 10, spd = 220) {
     for (let i = 0; i < n; i++) {
       const a = Math.random() * Math.PI * 2, s = spd * (0.3 + Math.random());
-      parts.push({ x, y, z, vx: Math.cos(a) * s, vz: Math.sin(a) * s * 0.8 + 80, life: 0.35 + Math.random() * 0.3, max: 0.6, c: color, sz: 2 });
+      parts.push({ x, y, z, vx: Math.cos(a) * s, vy: (Math.random() - 0.5) * s, vz: Math.sin(a) * s * 0.8 + 80, life: 0.35 + Math.random() * 0.3, max: 0.6, c: color, sz: 2 });
     }
   }
   function debris(x, y, color, n = 12) {
     for (let i = 0; i < n; i++) {
       const a = Math.random() * Math.PI * 2, s = 120 + Math.random() * 220;
-      parts.push({ x, y, z: 30 + Math.random() * 30, vx: Math.cos(a) * s, vz: 200 + Math.random() * 260, life: 0.7 + Math.random() * 0.5, max: 1.2, c: Math.random() < 0.4 ? color : '#6b6f7a', sz: 3 + Math.random() * 4, grav: true, rot: Math.random() * 6 });
+      parts.push({ x, y, z: 30 + Math.random() * 30, vx: Math.cos(a) * s, vy: Math.sin(a) * s, vz: 200 + Math.random() * 260, life: 0.7 + Math.random() * 0.5, max: 1.2, c: Math.random() < 0.4 ? color : '#6b6f7a', sz: 3 + Math.random() * 4, grav: true, rot: Math.random() * 6 });
     }
   }
   function onEvent(e) {
@@ -370,7 +399,9 @@
     return b.map((o) => {
       const p = map.get(o.i);
       if (!p) return o;
-      return { ...o, x: p.x + (o.x - p.x) * t, y: p.y + (o.y - p.y) * t, z: p.z + (o.z - p.z) * t };
+      let r = o.r;
+      if (r !== undefined && p.r !== undefined) { let d = (o.r - p.r) % (Math.PI * 2); if (d > Math.PI) d -= Math.PI * 2; if (d < -Math.PI) d += Math.PI * 2; r = p.r + d * t; }
+      return { ...o, x: p.x + (o.x - p.x) * t, y: p.y + (o.y - p.y) * t, z: p.z + (o.z - p.z) * t, r };
     });
   }
   function sample(now) {
@@ -631,14 +662,13 @@
       }
     });
     // top info
-    ctx.textAlign = 'left'; ctx.font = 'bold 13px system-ui'; ctx.fillStyle = 'rgba(255,255,255,0.85)';
-    const waveTxt = s.wave >= 0 && s.wave < s.nw ? ` · Wave ${s.wave + 1}/${s.nw}` : '';
-    ctx.fillText(`Stage ${s.loop + 1} · Section ${s.sec + 1}/${s.nsec}${waveTxt}`, 12, 22);
     const me = ps.find((p) => p.i === myId);
+    drawObjective(s, me);
+    drawMinimap(s, me);
     if (me && me.e >= 50 && me.s !== 'down') {
       ctx.fillStyle = HEROES[(roster.get(myId) || {}).hero || 0].color;
       ctx.globalAlpha = 0.6 + 0.4 * Math.sin(now * 0.01);
-      ctx.fillText('SPECIAL READY [L]', 12, 40); ctx.globalAlpha = 1;
+      ctx.fillText('SPECIAL READY [L]', 12, 94); ctx.globalAlpha = 1;
     }
     // boss bar
     const boss = s.e.find((e) => e.ty === 'boss');
@@ -660,9 +690,67 @@
       by += b.big ? 54 : 30;
     }
     ctx.globalAlpha = 1;
-    if (s.st === 'gameover') overlay('MISSION FAILED', 'Everyone is down. Restarting this section…', '#ff7070');
+    if (me && me.s === 'dead' && s.st === 'play') { ctx.textAlign = 'center'; ctx.font = 'bold 18px system-ui'; ctx.fillStyle = '#ffb0b0'; ctx.fillText('You are out. You come back when your team clears a wave (watching a teammate).', W / 2, H - 70); }
+    else if (me && me.s === 'down') { ctx.textAlign = 'center'; ctx.font = 'bold 18px system-ui'; ctx.fillStyle = '#ffb0b0'; ctx.fillText(`You're down! A teammate standing next to you revives you (${me.dt}s)`, W / 2, H - 70); }
+    if (inGame && !document.pointerLockElement && s.st === 'play') {
+      ctx.fillStyle = 'rgba(8,14,14,0.72)'; ctx.fillRect(W / 2 - 250, H / 2 + 40, 500, 56);
+      ctx.textAlign = 'center'; ctx.fillStyle = '#ffe9a8'; ctx.font = 'bold 16px system-ui';
+      ctx.fillText('Click the game to control the camera with your mouse', W / 2, H / 2 + 63);
+      ctx.fillStyle = '#ddd'; ctx.font = '12px system-ui';
+      ctx.fillText('WASD move · Left click slash · Hold right click block · Space jump · L special · Esc frees the mouse', W / 2, H / 2 + 84);
+    }
+    if (s.st === 'gameover') overlay('MISSION FAILED', 'Everyone is down. Regrouping at the plaza…', '#ff7070');
     if (s.st === 'victory') overlay('VICTORY!', scoreLine(s), '#ffe066');
     if (disconnected) overlay('DISCONNECTED', 'Lost connection to the server. Refresh to rejoin.', '#ff7070');
+  }
+  const ZONE_COL = ['#e2bd76', '#ff5a4a', '#7fe08e'];
+  function drawObjective(s, me) {
+    if (!gameMap) return;
+    const regular = gameMap.zones.filter((z) => !z.boss);
+    const done = regular.filter((z) => s.zs[z.id] === 2).length;
+    let line = s.gate ? 'The palace gate is open: head north and defeat the Warden' : `Explore and clear the areas: ${done}/${regular.length}`;
+    // tell the player what's going on in the area they are standing in
+    let here = null;
+    if (me) for (const z of gameMap.zones) if (Math.hypot(me.x - z.x, me.y - z.y) < z.r * 1.3) here = z;
+    ctx.textAlign = 'left'; ctx.font = 'bold 14px system-ui';
+    ctx.lineWidth = 3; ctx.strokeStyle = 'rgba(10,20,20,0.8)';
+    ctx.strokeText(`Stage ${s.loop + 1} · ${line}`, 12, 54); ctx.fillStyle = '#fff6dd'; ctx.fillText(`Stage ${s.loop + 1} · ${line}`, 12, 54);
+    if (here) {
+      const st = s.zs[here.id], t = st === 2 ? `${here.name}: cleared` : st === 1 ? `${here.name}: wave ${s.zw[here.id]}` : here.name;
+      ctx.font = 'bold 13px system-ui'; ctx.strokeText(t, 12, 74); ctx.fillStyle = ZONE_COL[st]; ctx.fillText(t, 12, 74);
+    }
+  }
+  function drawMinimap(s, me) {
+    if (!gameMap) return;
+    const mw = 190, k = mw / gameMap.w, mh = gameMap.h * k, ox = W - mw - 12, oy = 40;
+    ctx.save();
+    ctx.fillStyle = 'rgba(12,22,22,0.7)'; ctx.fillRect(ox - 4, oy - 4, mw + 8, mh + 8);
+    ctx.fillStyle = 'rgba(232,214,176,0.35)'; ctx.fillRect(ox, oy, mw, mh);
+    for (const o of gameMap.obstacles) {
+      if (o.id === 'gate') { ctx.fillStyle = s.gate ? 'rgba(127,224,142,0.9)' : 'rgba(150,118,74,1)'; }
+      else ctx.fillStyle = o.kind === 'tree' || o.kind === 'hedge' ? 'rgba(60,100,70,0.9)' : 'rgba(90,80,64,0.9)';
+      if (o.t === 'rect') ctx.fillRect(ox + o.x0 * k, oy + o.y0 * k, Math.max(1, (o.x1 - o.x0) * k), Math.max(1, (o.y1 - o.y0) * k));
+      else { ctx.beginPath(); ctx.arc(ox + o.x * k, oy + o.y * k, Math.max(1, o.r * k), 0, 7); ctx.fill(); }
+    }
+    for (const z of gameMap.zones) {
+      if (z.boss && !s.gate) continue;
+      ctx.strokeStyle = ZONE_COL[s.zs[z.id] || 0]; ctx.lineWidth = 2;
+      ctx.beginPath(); ctx.arc(ox + z.x * k, oy + z.y * k, z.r * k, 0, 7); ctx.stroke();
+    }
+    ctx.fillStyle = '#ff4a3a';
+    for (const e of s.e) ctx.fillRect(ox + e.x * k - 1.5, oy + e.y * k - 1.5, e.ty === 'boss' ? 6 : 3, e.ty === 'boss' ? 6 : 3);
+    for (const p of s.p) {
+      if (p.s === 'dead') continue;
+      ctx.fillStyle = HEROES[(roster.get(p.i) || {}).hero || 0].color;
+      ctx.beginPath(); ctx.arc(ox + p.x * k, oy + p.y * k, p.i === myId ? 4 : 3, 0, 7); ctx.fill();
+    }
+    if (me) {
+      // camera view cone
+      const cx = ox + me.x * k, cy2 = oy + me.y * k;
+      ctx.fillStyle = 'rgba(255,255,255,0.18)';
+      ctx.beginPath(); ctx.moveTo(cx, cy2); ctx.arc(cx, cy2, 26, view.yaw - 0.5, view.yaw + 0.5); ctx.closePath(); ctx.fill();
+    }
+    ctx.restore();
   }
   function scoreLine(s) {
     const best = [...s.p].sort((a, b) => b.sc - a.sc)[0];
@@ -683,45 +771,40 @@
     if (!inGame && snaps.length) snaps.length = 0;
     const s = inGame ? sample(now) : null;
     shake = Math.max(0, shake - dt * 2);
-    const cam = s ? s.cam : 0;
+    const cam = 0;
     ctx.save();
     if (shake > 0) ctx.translate((Math.random() - 0.5) * 14 * shake, (Math.random() - 0.5) * 10 * shake);
     ctx.clearRect(-20,-20,W+40,H+40);
     const arena = window.powerArena;
     if (s && arena) {
-      arena.render(s, roster, myId, now, bladeAngle);
+      arena.render(s, roster, myId, now, bladeAngle, view, gameMap);
+      ctx.lineJoin = 'round';
       for (const p of s.p) {
         if (p.s === 'dead') continue;
         const tag = arena.project(p.x,p.y,p.z+(p.s==='down'?38:96));
+        if (tag.behind) continue;
         const member=roster.get(p.i);
         ctx.textAlign='center';ctx.font='bold 12px system-ui';
         ctx.lineWidth=3;ctx.strokeStyle='#182122';
         const name=(p.i===myId?'▼ ':'')+(member?.name || '?');
         ctx.strokeText(name,tag.x,tag.y);ctx.fillStyle=HEROES[member?.hero || 0].color;ctx.fillText(name,tag.x,tag.y);
-        if(p.s==='down') ctx.fillText('REVIVE '+Math.round(100*p.rv)+'% · '+p.dt+'s',tag.x,tag.y-15);
+        if(p.s==='down') { ctx.strokeText('REVIVE '+Math.round(100*p.rv)+'% · '+p.dt+'s',tag.x,tag.y-15); ctx.fillText('REVIVE '+Math.round(100*p.rv)+'% · '+p.dt+'s',tag.x,tag.y-15); }
       }
       for (const e of s.e) {
-        const cue = e.s==='aim'||e.s==='windup'?'!':e.s==='stunned'?'STUNNED':'';
+        const cue = e.s==='aim'||e.s==='windup'||e.s==='charge'?'!':e.s==='stunned'?'STUNNED':'';
         if (!cue) continue;
         const tag=arena.project(e.x,e.y,e.z+(e.ty==='boss'?166:98));
-        ctx.font='bold 18px system-ui';ctx.textAlign='center';ctx.strokeText(cue,tag.x,tag.y);ctx.fillStyle='#ffcf82';ctx.fillText(cue,tag.x,tag.y);
+        if (tag.behind) continue;
+        ctx.font='bold 18px system-ui';ctx.textAlign='center';ctx.lineWidth=3;ctx.strokeStyle='#182122';ctx.strokeText(cue,tag.x,tag.y);ctx.fillStyle='#ffcf82';ctx.fillText(cue,tag.x,tag.y);
       }
-      if (!s.locked && s.cam<s.mc-2) {ctx.fillStyle='#ffe49c';ctx.font='bold 28px system-ui';ctx.fillText('GO →',W-65,85);}
       for (const r of rings) drawRing(r,cam);
       drawParticles(cam,dt);
-    } else drawBackground(cam, now, s);
-    if (s && !arena) {
-      // depth-sorted actors
-      const actors = [];
-      for (const p of s.p) actors.push({ y: p.y, d: () => drawPlayer(p, cam, now) });
-      for (const e of s.e) actors.push({ y: e.y, d: () => drawEnemy(e, cam, now) });
-      for (const b of s.b) actors.push({ y: b.y + 0.5, d: () => drawBolt(b, cam) });
-      actors.sort((a, b) => a.y - b.y);
-      // flat ground rings under actors
-      for (const r of rings) if (r.flat) drawRing(r, cam);
-      for (const a of actors) a.d();
-      for (const r of rings) if (!r.flat) drawRing(r, cam);
-      drawParticles(cam, dt);
+    } else if (s) {
+      ctx.fillStyle = '#142321'; ctx.fillRect(0, 0, W, H);
+      ctx.textAlign = 'center'; ctx.fillStyle = '#ffe9a8'; ctx.font = 'bold 22px system-ui';
+      ctx.fillText('This version of Power Battles needs 3D graphics (WebGL).', W / 2, H / 2 - 10);
+      ctx.font = '15px system-ui'; ctx.fillStyle = '#ddd';
+      ctx.fillText('Try Chrome, Edge or Firefox with hardware acceleration turned on.', W / 2, H / 2 + 20);
     }
     ctx.restore();
     if (s) drawHUD(s, now);
@@ -731,6 +814,8 @@
   function screenPoint(x,y,z,cam) {
     return window.powerArena?.project(x,y,z) || {x:sx(x,cam),y:sy(y,z)};
   }
+  const OFF = { x: -9999, y: -9999 };
+  const vis = (pt) => (pt.behind ? OFF : pt);
   function drawRing(r, cam) {
     const t = 1 - r.life / r.ml, rad = r.r + (r.max - r.r) * t;
     ctx.globalAlpha = Math.max(0, r.life / r.ml);
@@ -740,6 +825,7 @@
       for(let i=0;i<=48;i++) {
         const a=i*Math.PI/24, offset=rad*Math.sin(a);
         const point=screenPoint(r.x+rad*Math.cos(a),r.y+(r.flat?offset:0),(r.z||0)+(r.flat?0:offset),cam);
+        if(point.behind) { ctx.stroke(); ctx.beginPath(); continue; }
         if(i===0) ctx.moveTo(point.x,point.y); else ctx.lineTo(point.x,point.y);
       }
     } else if (r.flat) ctx.ellipse(sx(r.x, cam), sy(r.y), rad, rad * 0.35, 0, 0, Math.PI * 2);
@@ -750,7 +836,7 @@
     for (const p of parts) {
       ctx.globalAlpha = Math.max(0, Math.min(1, p.life / 0.3));
       ctx.fillStyle = p.c;
-      const {x,y} = screenPoint(p.x,p.y,p.z,cam);
+      const {x,y} = vis(screenPoint(p.x,p.y,p.z,cam));
       if (p.grav) { ctx.save(); ctx.translate(x, y); ctx.rotate(p.rot); ctx.fillRect(-p.sz / 2, -p.sz / 2, p.sz, p.sz); ctx.restore(); }
       else ctx.fillRect(x - 1, y - 1, p.sz, p.sz);
     }
@@ -770,12 +856,12 @@
     for (const p of pops) {
       ctx.globalAlpha = Math.min(1, p.life / 0.3);
       ctx.font = 'bold 14px system-ui'; ctx.textAlign = 'center'; ctx.fillStyle = p.c;
-      const point=screenPoint(p.x,p.y,p.z,cam);ctx.fillText(p.text,point.x,point.y);
+      const point=vis(screenPoint(p.x,p.y,p.z,cam));ctx.fillText(p.text,point.x,point.y);
     }
     ctx.globalAlpha = 1;
   }
   function tickFx(dt) {
-    for (const p of parts) { p.life -= dt; p.x += p.vx * dt; p.z += p.vz * dt; p.vx *= 0.96; p.vz -= (p.grav ? 900 : 500) * dt; if (p.z < 0) { p.z = 0; p.vz *= -0.3; p.vx *= 0.6; } if (p.rot !== undefined) p.rot += dt * 8; }
+    for (const p of parts) { p.life -= dt; p.x += p.vx * dt; p.y += (p.vy || 0) * dt; p.z += p.vz * dt; p.vx *= 0.96; if (p.vy) p.vy *= 0.96; p.vz -= (p.grav ? 900 : 500) * dt; if (p.z < 0) { p.z = 0; p.vz *= -0.3; p.vx *= 0.6; } if (p.rot !== undefined) p.rot += dt * 8; }
     for (const r of rings) r.life -= dt;
     for (const l of bolts2) l.life -= dt;
     for (const p of pops) { p.life -= dt; p.z += 40 * dt; }
