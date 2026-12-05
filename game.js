@@ -424,6 +424,7 @@ class Room {
   updatePlayers() {
     for (const p of this.players.values()) {
       p.inv = Math.max(0, p.inv - DT);
+      p.par = Math.max(0, (p.par || 0) - DT);
       const I = p.input;
       if (p.st === 'dead') continue;
 
@@ -464,12 +465,13 @@ class Room {
       if (p.st === 'idle' || p.st === 'run' || p.st === 'block') {
         p.st = I.blk && p.z === 0 ? 'block' : moving ? 'run' : 'idle';
         // blocking faces where you're looking, running faces where you're going
-        if (p.st === 'block') p.a = turnToward(p.a, I.yaw, 18 * DT);
+        // just after a parry the hero keeps facing the shot for a moment, then turns back to the camera
+        if (p.st === 'block') { if (!(p.par > 0.12)) p.a = turnToward(p.a, I.yaw, 18 * DT); }
         else if (moving) p.a = turnToward(p.a, Math.atan2(my, mx), 14 * DT);
       }
       let sp = 0;
       if (p.st === 'run' || p.st === 'idle') sp = 1;
-      else if (p.st === 'block') sp = 0.3;
+      else if (p.st === 'block') sp = 0.55;
       else if (p.st === 'attack') sp = p.z > 0 ? 0.9 : 0.15;
       p.x += mx * 250 * sp * DT;
       p.y += my * 250 * sp * DT;
@@ -597,7 +599,9 @@ class Room {
   hurtPlayer(p, dmg, fromX, fromY, heavy) {
     if (p.inv > 0 || !this.standing(p) || p.st === 'special') return false;
     const away = Math.atan2(p.y - fromY, p.x - fromX);
-    if (p.st === 'block' && angDiff(Math.atan2(fromY - p.y, fromX - p.x), p.a) < 1.3) {
+    const toward = Math.atan2(fromY - p.y, fromX - p.x);
+    if (p.st === 'block' && angDiff(toward, p.a) < 2.3) {
+      p.a = toward; p.par = 0.3;
       this.ev({ k: 'clang', x: r1(p.x + Math.cos(p.a) * 20), y: r1(p.y + Math.sin(p.a) * 20), z: 45 });
       const k = heavy ? 320 : 160; p.kx = Math.cos(away) * k; p.ky = Math.sin(away) * k;
       if (!heavy) return true;
@@ -626,6 +630,7 @@ class Room {
     const speed = 660;
     let tx = null, ty = null;
     const src = aimed && this.enemies.find((e) => e.id === b.src && !e.dead);
+    let tg = src ? src.id : 0;
     if (src) { tx = src.x; ty = src.y; }
     else if (!outward) {
       // nearest bot roughly in front of the deflecting hero
@@ -633,8 +638,8 @@ class Room {
       for (const e of this.enemies) {
         if (e.dead) continue;
         const d = Math.hypot(e.x - p.x, e.y - p.y);
-        if (d > 700 || angDiff(Math.atan2(e.y - p.y, e.x - p.x), p.a) > 0.9) continue;
-        if (d < bd) { bd = d; tx = e.x; ty = e.y; }
+        if (d > 700 || (!aimed && angDiff(Math.atan2(e.y - p.y, e.x - p.x), p.a) > 0.9)) continue;
+        if (d < bd) { bd = d; tx = e.x; ty = e.y; tg = e.id; }
       }
     }
     let dx, dy;
@@ -643,6 +648,9 @@ class Room {
     else { dx = Math.cos(p.a); dy = Math.sin(p.a); }
     const len = Math.hypot(dx, dy) || 1;
     b.vx = (dx / len) * speed; b.vy = (dy / len) * speed;
+    b.tg = tg;
+    // send it back at the height of the target's chest
+    if (tg) b.z = 40;
     p.en = Math.min(100, p.en + 6);
     p.score += 10;
     this.ev({ k: 'deflect', x: r1(b.x), y: r1(b.y), z: r1(b.z), c: HEROES[p.hero].color, pid: p.id, aimed: !!src });
@@ -650,16 +658,32 @@ class Room {
 
   updateBolts() {
     for (const b of this.bolts) {
+      if (b.o === 'p' && b.tg) {
+        // returned bolts curve gently toward their target so they don't miss a moving shooter
+        const t = this.enemies.find((e) => e.id === b.tg && !e.dead);
+        if (t) {
+          const cur = Math.atan2(b.vy, b.vx), want = Math.atan2(t.y - b.y, t.x - b.x), sp = Math.hypot(b.vx, b.vy);
+          const a = turnToward(cur, want, 5 * DT);
+          b.vx = Math.cos(a) * sp; b.vy = Math.sin(a) * sp;
+        } else b.tg = 0;
+      }
       b.x += b.vx * DT; b.y += b.vy * DT; b.ttl -= DT;
       if (b.ttl <= 0 || pointBlocked(b.x, b.y, b.z, this.obstacles)) { b.gone = true; continue; }
       if (b.o === 'e') {
         for (const p of this.players.values()) {
           if (!this.standing(p)) continue;
-          if (Math.hypot(b.x - p.x, b.y - p.y) < 22 && Math.abs(b.z - (p.z + 40)) < 40) {
-            const fromA = Math.atan2(-b.vy, -b.vx); // direction the bolt came from
-            const facing = angDiff(fromA, p.a) < 1.3;
-            if (p.st === 'block' && facing) { this.deflectBolt(b, p, true); break; }
-            if (p.st === 'attack' && facing && p.atkT >= 0.04) { this.deflectBolt(b, p, false); break; }
+          const d = Math.hypot(b.x - p.x, b.y - p.y), dz = Math.abs(b.z - (p.z + 40));
+          const fromA = Math.atan2(-b.vy, -b.vx); // direction the bolt came from
+          // a held guard catches bolts from any side, a little before they reach you
+          if (p.st === 'block' && d < 50 && dz < 60) {
+            // only bolts still coming in (not ones already past)
+            if ((p.x - b.x) * b.vx + (p.y - b.y) * b.vy > 0) {
+              p.a = fromA; p.par = 0.3;
+              this.deflectBolt(b, p, true); break;
+            }
+          }
+          if (d < 24 && dz < 45) {
+            if (p.st === 'attack' && angDiff(fromA, p.a) < 1.9 && p.atkT >= 0.04) { this.deflectBolt(b, p, false); break; }
             if (this.hurtPlayer(p, b.dmg, b.x - b.vx * 0.05, b.y - b.vy * 0.05, false)) b.gone = true;
             break;
           }
@@ -836,7 +860,7 @@ class Room {
         i: p.id, x: r1(p.x), y: r1(p.y), z: r1(p.z), r: r2(p.a), s: p.st, h: p.hp, e: Math.floor(p.en),
         a: p.atk, at: p.st === 'attack' ? r2(p.atkT / p.atkDur) : 0, t: r2(p.t),
         rv: p.st === 'down' ? r2(p.rev / 1.6) : 0, dt: p.st === 'down' ? Math.ceil(p.downT) : 0,
-        k: p.kills, sc: p.score, inv: p.inv > 0 ? 1 : 0,
+        k: p.kills, sc: p.score, inv: p.inv > 0 ? 1 : 0, pr: p.par > 0 ? r2(p.par) : 0,
       })),
       e: this.enemies.map((e) => ({
         i: e.id, ty: e.type, x: r1(e.x), y: r1(e.y), z: r1(e.z), r: r2(e.st === 'aim' || e.st === 'rush' || e.st === 'charge' ? e.aim : e.a), s: e.st, t: r2(e.t),

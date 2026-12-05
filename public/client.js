@@ -431,7 +431,8 @@
 
   // blade angle in local space (facing right), negative = up
   function bladeAngle(p) {
-    if (p.s === 'block') return -1.45;
+    // a parry swats the blade out toward the shot, then it settles back to guard
+    if (p.s === 'block') return p.pr ? -1.45 + Math.min(1, p.pr / 0.3) * 1.0 : -1.45;
     if (p.s === 'attack') {
       const t = Math.min(1, p.at * 1.25), ease = 1 - Math.pow(1 - t, 3);
       const arcs = { 1: [-2.3, 0.7], 2: [0.8, -2.1], 3: [-2.9, 1.3], 4: [-1.4, 2.0] };

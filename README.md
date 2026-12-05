@@ -35,7 +35,7 @@ Click the game once to lock the mouse to it (Esc frees it). Each player has thei
 | Move (relative to where you look) | WASD or arrows | Left stick / D-pad |
 | Jump | Space | A |
 | Slash (tap 3x for a combo, in the air for a jump slash) | Left click, J or Z | X |
-| Block / deflect (hold, face the shot) | Hold right click, K, X or Shift | LB / RB / triggers |
+| Block / deflect (hold) | Hold right click, K, X or Shift | LB / RB / triggers |
 | Special (costs 50 energy) | L or C | Y or B |
 | Mute | M | |
 
@@ -46,7 +46,8 @@ The whole squad starts at the fountain plaza and can roam freely. Four areas are
 ## Rules of the fight
 
 - Any blade hit destroys a bot. Only the boss takes multiple hits.
-- Hold block facing a blaster bolt to send it straight back at whoever fired it. A swinging blade also bats bolts away.
+- While you hold block, your blade catches blaster bolts from any direction and sends them back at whoever fired them (returned bolts curve toward the shooter). Your hero turns to parry, then turns back to where you're looking. You move at about half speed while guarding. A swinging blade also bats away bolts in front of you.
+- Blocking also stops melee hits from the front and sides. Only heavy hits push through, at half damage.
 - Shield Brutes block blade hits from the front. Get behind them, hit them from the air, land the 3rd combo hit, or reflect a bolt into them.
 - Gunners show a red aiming line before they fire: block it, or step out of its lane.
 - The boss's charge can't be blocked. Jump over it or move out of its lane, then punish it while it's stunned.
