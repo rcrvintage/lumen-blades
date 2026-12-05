@@ -182,7 +182,7 @@ class Room {
       hp: 100, en: 0, st: 'idle', t: 0,
       atk: 0, atkT: 0, atkDur: 0, combo: 0, buf: 0, hit: new Set(),
       inv: 2, downT: 0, rev: 0, kills: 0, score: 0, downs: 0,
-      input: {}, lastA: 0, lastJ: 0, lastS: 0, spT: 0, spLanded: false,
+      input: {a:0,j:0,s:0}, lastA: 0, lastJ: 0, lastS: 0, spT: 0, spLanded: false,
     };
     this.players.set(id, p);
     return p;
@@ -414,6 +414,9 @@ class Room {
         continue;
       }
 
+      const mx = (I.r ? 1 : 0) - (I.l ? 1 : 0);
+      const my = (I.d ? 1 : 0) - (I.u ? 1 : 0);
+      if (mx && (p.st === 'idle' || p.st === 'run' || p.st === 'block')) p.f = mx;
       const atkPress = I.a !== undefined && I.a !== p.lastA; p.lastA = I.a;
       const jumpPress = I.j !== undefined && I.j !== p.lastJ; p.lastJ = I.j;
       const spPress = I.s !== undefined && I.s !== p.lastS; p.lastS = I.s;
@@ -435,11 +438,9 @@ class Room {
       else if (p.buf > 0 && (free || (p.st === 'attack' && p.atk < 3 && p.atkT > p.atkDur * 0.55))) this.startAttack(p);
       else if (jumpPress && free && p.z === 0) { p.vz = JUMP_V; this.ev({ k: 'jump', pid: p.id }); }
 
-      const mx = (I.r ? 1 : 0) - (I.l ? 1 : 0);
-      const my = (I.d ? 1 : 0) - (I.u ? 1 : 0);
       if (p.st === 'idle' || p.st === 'run' || p.st === 'block') {
         p.st = I.blk && p.z === 0 ? 'block' : mx || my ? 'run' : 'idle';
-        if (mx && p.st !== 'block') p.f = mx;
+
       }
       let sp = 0;
       if (p.st === 'run' || p.st === 'idle') sp = 1;

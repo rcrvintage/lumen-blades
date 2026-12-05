@@ -37,6 +37,7 @@
     const s = Math.min(innerWidth / W, innerHeight / H);
     cv.style.width = W * s + 'px';
     cv.style.height = H * s + 'px';
+    $('world').style.width = cv.style.width; $('world').style.height = cv.style.height;
   }
   addEventListener('resize', fit); fit();
 
@@ -178,11 +179,15 @@
   function renderHold() {
     const me = roster.get(myId);
     if (!me) return;
-    inGame = !!me.inGame;
+    if (inGame !== !!me.inGame) {
+      inGame = !!me.inGame;
+      resetControls(true);
+      if (inGame) cv.focus({preventScroll:true});
+    }
     $('lobby').style.display = inGame ? 'none' : 'flex';
     $('bar').style.display = 'flex';
     $('leave').style.display = inGame ? '' : 'none';
-    if (inGame) { keys.clear(); return; }
+    if (inGame) return;
     if (me.hero !== chosenHero) { chosenHero = me.hero; syncHeroPickers(); }
     $('plist').innerHTML = [...roster.values()].map((p) => {
       const h = HEROES[p.hero];
@@ -256,12 +261,13 @@
   const pressOf = (code) => ['a', 'j', 's'].find((k) => BIND[k].includes(code));
   addEventListener('keydown', (e) => {
     if (!connected || !inGame) return;
-    if (e.code === 'KeyM') setMute(!muted);
+    if (!e.repeat && e.code === 'KeyM') setMute(!muted);
     if (Object.values(BIND).some((b) => b.includes(e.code))) e.preventDefault();
     if (!e.repeat) { const p = pressOf(e.code); if (p) inp[p]++; }
     keys.add(e.code);
+    pollInput(performance.now());
   });
-  addEventListener('keyup', (e) => keys.delete(e.code));
+  addEventListener('keyup', (e) => { if (keys.delete(e.code) && inGame) pollInput(performance.now()); });
   // mouse: left click slashes, hold right button to block (ignores clicks on the top bar)
   let mouseBlock = false;
   const onBar = (e) => e.target && e.target.closest && e.target.closest('#bar');
@@ -269,18 +275,29 @@
     if (!connected || !inGame || onBar(e)) return;
     if (e.button === 0) { inp.a++; e.preventDefault(); }
     if (e.button === 2) { mouseBlock = true; e.preventDefault(); }
+    pollInput(performance.now());
   });
-  addEventListener('mouseup', (e) => { if (e.button === 2) mouseBlock = false; });
+  addEventListener('mouseup', (e) => { if (e.button === 2 && mouseBlock) { mouseBlock = false; pollInput(performance.now()); } });
   addEventListener('contextmenu', (e) => { if (inGame && !onBar(e)) e.preventDefault(); });
-  addEventListener('blur', () => { keys.clear(); mouseBlock = false; });
+  function resetControls(newMatch = false) {
+    keys.clear(); mouseBlock = false;
+    Object.assign(inp,{l:0,r:0,u:0,d:0,blk:0});
+    if (newMatch) Object.assign(inp,{a:0,j:0,s:0});
+    lastSent = '';
+    if (inGame) send({t:'in', ...inp});
+  }
+  addEventListener('blur', () => resetControls());
+  document.addEventListener('visibilitychange', () => { if (document.hidden) resetControls(); });
 
   const padPrev = {};
   let lastSent = '', lastSendT = 0;
   function pollInput(now) {
     const held = (k) => BIND[k].some((c) => keys.has(c));
     let l = held('l'), r = held('r'), u = held('u'), d = held('d'), blk = held('blk') || mouseBlock;
-    for (const gp of navigator.getGamepads ? navigator.getGamepads() : []) {
-      if (!gp) continue;
+    let pads = [];
+    try { if (document.hasFocus()) pads = navigator.getGamepads?.() || []; } catch {}
+    for (const gp of pads) {
+      if (!gp || gp.mapping !== 'standard') continue;
       const ax = gp.axes[0] || 0, ay = gp.axes[1] || 0, b = (i) => gp.buttons[i] && gp.buttons[i].pressed;
       l = l || ax < -0.35 || b(14); r = r || ax > 0.35 || b(15); u = u || ay < -0.35 || b(12); d = d || ay > 0.35 || b(13);
       blk = blk || b(4) || b(5) || b(6) || b(7);
@@ -669,8 +686,31 @@
     const cam = s ? s.cam : 0;
     ctx.save();
     if (shake > 0) ctx.translate((Math.random() - 0.5) * 14 * shake, (Math.random() - 0.5) * 10 * shake);
-    drawBackground(cam, now, s);
-    if (s) {
+    ctx.clearRect(-20,-20,W+40,H+40);
+    const arena = window.powerArena;
+    if (s && arena) {
+      arena.render(s, roster, myId, now, bladeAngle);
+      for (const p of s.p) {
+        if (p.s === 'dead') continue;
+        const tag = arena.project(p.x,p.y,p.z+(p.s==='down'?38:96));
+        const member=roster.get(p.i);
+        ctx.textAlign='center';ctx.font='bold 12px system-ui';
+        ctx.lineWidth=3;ctx.strokeStyle='#182122';
+        const name=(p.i===myId?'▼ ':'')+(member?.name || '?');
+        ctx.strokeText(name,tag.x,tag.y);ctx.fillStyle=HEROES[member?.hero || 0].color;ctx.fillText(name,tag.x,tag.y);
+        if(p.s==='down') ctx.fillText('REVIVE '+Math.round(100*p.rv)+'% · '+p.dt+'s',tag.x,tag.y-15);
+      }
+      for (const e of s.e) {
+        const cue = e.s==='aim'||e.s==='windup'?'!':e.s==='stunned'?'STUNNED':'';
+        if (!cue) continue;
+        const tag=arena.project(e.x,e.y,e.z+(e.ty==='boss'?166:98));
+        ctx.font='bold 18px system-ui';ctx.textAlign='center';ctx.strokeText(cue,tag.x,tag.y);ctx.fillStyle='#ffcf82';ctx.fillText(cue,tag.x,tag.y);
+      }
+      if (!s.locked && s.cam<s.mc-2) {ctx.fillStyle='#ffe49c';ctx.font='bold 28px system-ui';ctx.fillText('GO →',W-65,85);}
+      for (const r of rings) drawRing(r,cam);
+      drawParticles(cam,dt);
+    } else drawBackground(cam, now, s);
+    if (s && !arena) {
       // depth-sorted actors
       const actors = [];
       for (const p of s.p) actors.push({ y: p.y, d: () => drawPlayer(p, cam, now) });
@@ -688,12 +728,21 @@
     tickFx(dt);
     requestAnimationFrame(frame);
   }
+  function screenPoint(x,y,z,cam) {
+    return window.powerArena?.project(x,y,z) || {x:sx(x,cam),y:sy(y,z)};
+  }
   function drawRing(r, cam) {
     const t = 1 - r.life / r.ml, rad = r.r + (r.max - r.r) * t;
     ctx.globalAlpha = Math.max(0, r.life / r.ml);
     ctx.strokeStyle = r.c; ctx.lineWidth = r.thick || 3;
     ctx.beginPath();
-    if (r.flat) ctx.ellipse(sx(r.x, cam), sy(r.y), rad, rad * 0.35, 0, 0, Math.PI * 2);
+    if(window.powerArena) {
+      for(let i=0;i<=48;i++) {
+        const a=i*Math.PI/24, offset=rad*Math.sin(a);
+        const point=screenPoint(r.x+rad*Math.cos(a),r.y+(r.flat?offset:0),(r.z||0)+(r.flat?0:offset),cam);
+        if(i===0) ctx.moveTo(point.x,point.y); else ctx.lineTo(point.x,point.y);
+      }
+    } else if (r.flat) ctx.ellipse(sx(r.x, cam), sy(r.y), rad, rad * 0.35, 0, 0, Math.PI * 2);
     else ctx.arc(sx(r.x, cam), sy(r.y, r.z), rad, 0, Math.PI * 2);
     ctx.stroke(); ctx.globalAlpha = 1;
   }
@@ -701,7 +750,7 @@
     for (const p of parts) {
       ctx.globalAlpha = Math.max(0, Math.min(1, p.life / 0.3));
       ctx.fillStyle = p.c;
-      const x = sx(p.x, cam), y = sy(p.y, p.z);
+      const {x,y} = screenPoint(p.x,p.y,p.z,cam);
       if (p.grav) { ctx.save(); ctx.translate(x, y); ctx.rotate(p.rot); ctx.fillRect(-p.sz / 2, -p.sz / 2, p.sz, p.sz); ctx.restore(); }
       else ctx.fillRect(x - 1, y - 1, p.sz, p.sz);
     }
@@ -709,7 +758,7 @@
     for (const l of bolts2) {
       ctx.globalAlpha = l.life / 0.35;
       ctx.save();
-      const x0 = sx(l.x0, cam), y0 = sy(l.y0, 70), x1 = sx(l.x1, cam), y1 = sy(l.y1, 40);
+      const {x:x0,y:y0}=screenPoint(l.x0,l.y0,70,cam), {x:x1,y:y1}=screenPoint(l.x1,l.y1,40,cam);
       ctx.beginPath(); ctx.moveTo(x0, y0);
       for (let i = 1; i < 8; i++) { const t = i / 8; ctx.lineTo(x0 + (x1 - x0) * t + (Math.random() - 0.5) * 24, y0 + (y1 - y0) * t + (Math.random() - 0.5) * 24); }
       ctx.lineTo(x1, y1);
@@ -721,7 +770,7 @@
     for (const p of pops) {
       ctx.globalAlpha = Math.min(1, p.life / 0.3);
       ctx.font = 'bold 14px system-ui'; ctx.textAlign = 'center'; ctx.fillStyle = p.c;
-      ctx.fillText(p.text, sx(p.x, cam), sy(p.y, p.z));
+      const point=screenPoint(p.x,p.y,p.z,cam);ctx.fillText(p.text,point.x,point.y);
     }
     ctx.globalAlpha = 1;
   }

@@ -7,10 +7,13 @@
     "start": "node server.js",
     "bots": "node tools/bots.js"
   },
-  "engines": { "node": ">=18" },
+  "engines": {
+    "node": ">=18"
+  },
   "license": "UNLICENSED",
   "private": true,
   "dependencies": {
+    "three": "0.180.0",
     "ws": "^8.18.0"
   }
 }

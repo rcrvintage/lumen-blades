@@ -22,6 +22,14 @@ const server = http.createServer((req, res) => {
     return res.end(JSON.stringify({ ok: true, rooms: rooms.size, players: [...rooms.values()].reduce((s, r) => s + r.size, 0) }));
   }
   if (url === '/') url = '/index.html';
+  if (url === '/vendor/three.module.js' || url === '/vendor/three.core.js') {
+    const library = path.join(__dirname, 'node_modules', 'three', 'build', path.basename(url));
+    fs.readFile(library, (error, bytes) => {
+      res.writeHead(error ? 404 : 200, { 'Content-Type': MIME['.js'] });
+      res.end(error ? 'Missing renderer dependency' : bytes);
+    });
+    return;
+  }
   const file = path.join(PUB, path.normalize(url));
   if (!file.startsWith(PUB + path.sep)) { res.writeHead(403); return res.end(); }
   fs.readFile(file, (err, data) => {

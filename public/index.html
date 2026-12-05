@@ -78,10 +78,13 @@
   .controls summary { cursor:pointer; color:#ded0ad; }
   .controls[open] summary { margin-bottom:8px; }
   @media(max-width:540px) { .heroes,#hold .heroes { grid-template-columns:repeat(2,minmax(0,1fr)); } .card { padding:18px; } .mission { margin:-18px -18px 12px; } #lobby { align-items:flex-start; } }
+  #world,#c { position:absolute; }
+  #world { background:#91bcce url('theed.webp') 45% top / auto 74% no-repeat; }
+  #c { background:transparent; box-shadow:none; outline:none; }
 </style>
 </head>
 <body>
-<div id="wrap"><canvas id="c" width="960" height="540"></canvas></div>
+<div id="wrap"><canvas id="world" aria-hidden="true"></canvas><canvas tabindex="-1" id="c" width="960" height="540"></canvas></div>
 <div id="bar"><span id="barText"></span><button id="copy">Copy invite link</button><button id="leave">Back to holding page</button><button id="mute">Sound: on</button></div>
 <div id="lobby">
   <div class="card" id="joinCard">
@@ -120,6 +123,6 @@
     </div>
   </div>
 </div>
-<script src="client.js"></script>
+<script type="module" src="arena.js"></script>
 </body>
 </html>

@@ -1,6 +1,6 @@
 # Power Battles
 
-An online co-op side-scrolling brawler for 1 to 6 players (up to 8 if you change one setting). Everyone joins the same room from a browser, picks an energy-blade hero, and fights waves of robots across four sections to a boss. The four arenas follow a Naboo-inspired route through Theed, with pre-rendered fighters, a scrolling palace panorama and limestone terraces.
+An online co-op side-scrolling brawler for 1 to 6 players (up to 8 if you change one setting). Everyone joins the same room from a browser, picks an energy-blade hero, and fights waves of robots across four sections to a boss. The four arenas follow a Naboo-inspired route through Theed, with animated 3D fighters, a perspective camera and sunlit limestone terraces. Browsers without WebGL use the sprite view.
 
 ## Start the server (one command)
 
