@@ -1,6 +1,6 @@
-# Lumen Blades (prototype)
+# Power Battles
 
-An online co-op side-scrolling brawler for 1 to 6 players (up to 8 if you change one setting). Everyone joins the same room from a browser, picks an energy-blade hero, and fights waves of robots across four sections to a boss. All characters, names and art are original placeholders.
+An online co-op side-scrolling brawler for 1 to 6 players (up to 8 if you change one setting). Everyone joins the same room from a browser, picks an energy-blade hero, and fights waves of robots across four sections to a boss. The four arenas follow a Naboo-inspired route through Theed, with pre-rendered fighters, a scrolling palace panorama and limestone terraces.
 
 ## Start the server (one command)
 

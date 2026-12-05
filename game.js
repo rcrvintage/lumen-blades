@@ -20,10 +20,10 @@ const HEROES = [
 
 // The stage: each section locks the camera until all its waves are cleared.
 const STAGE = [
-  { name: 'Ashfall Gate', waves: [{ scrapper: 3 }, { scrapper: 2, gunner: 2 }] },
-  { name: 'Salvage Yard', waves: [{ gunner: 4 }, { scrapper: 3, gunner: 2 }, { brute: 1, scrapper: 2 }] },
-  { name: 'Foundry Deck', waves: [{ brute: 2, gunner: 3 }, { scrapper: 4, gunner: 3, brute: 1 }] },
-  { name: 'Warden\'s Hall', waves: [{ boss: 1 }] },
+  { name: 'Theed River Gate', waves: [{ scrapper: 3 }, { scrapper: 2, gunner: 2 }] },
+  { name: 'Royal Garden Walk', waves: [{ gunner: 4 }, { scrapper: 3, gunner: 2 }, { brute: 1, scrapper: 2 }] },
+  { name: 'Palace Causeway', waves: [{ brute: 2, gunner: 3 }, { scrapper: 4, gunner: 3, brute: 1 }] },
+  { name: 'Sovereign Terrace', waves: [{ boss: 1 }] },
 ];
 
 const SPECIAL_COST = 50;
